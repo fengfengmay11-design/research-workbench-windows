@@ -1,0 +1,44 @@
+name: Native agent integration
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inference:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install native Codex package
+        run: npm install --global @openai/codex@0.172.0
+      - name: Start Ollama and run inference with a local model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP ollama.zip
+          $dir = Join-Path $env:RUNNER_TEMP ollama
+          curl.exe --fail --location --retry 3 --output $archive https://github.com/ollama/ollama/releases/download/v0.40.19/ollama-windows-amd64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Ollama download failed' }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '0114b9f103d783b96f14390cf7f11d0fa360040b3ee9941f370fdee503cca308') { throw 'Ollama checksum mismatch' }
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          tar.exe -xf $archive -C $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract Ollama' }
+          $cli = (Get-ChildItem -Recurse $dir -Filter ollama.exe | Select-Object -First 1).FullName
+          $env:OLLAMA_MODELS = Join-Path $env:RUNNER_TEMP models
+          $env:OLLAMA_HOST = '127.0.0.1:11434'
+          $server = Start-Process -FilePath $cli -ArgumentList serve -PassThru -WindowStyle Hidden
+          try {
+            for ($n=0; $n -lt 60; $n++) {
+              try { Invoke-RestMethod http://127.0.0.1:11434/api/version | Out-Null; break } catch { Start-Sleep 1 }
+            }
+            & $cli pull smollm2:135m
+            if ($LASTEXITCODE -ne 0) { throw 'Local model download failed' }
+            python scripts/test_session.py python scripts/check_native_agents.py
+            if ($LASTEXITCODE -ne 0) { throw 'Native integration failed' }
+          } finally {
+            if (!$server.HasExited) { Stop-Process -Id $server.Id -Force; $server.WaitForExit() }
+          }

@@ -16,7 +16,7 @@ class Window:
     def __init__(self, root, app):
         self.root, self.app, self.s = root, app, app.store
         self.project = self.chat = None
-        self.drafts = {}
+        self.last_changes = -1
         self.signature = None
         self.root.title('多 Agent 研究工作台')
         self.root.geometry('1080x720')
@@ -376,8 +376,9 @@ class Window:
     def poll(self):
         try:
             with self.s.lock:
-                if self.app.busy or getattr(self, 'was_busy', True):
+                if self.signature is None or self.s.db.total_changes != self.last_changes or self.app.busy or getattr(self, 'was_busy', True):
                     self.refresh()
+                self.last_changes = self.s.db.total_changes
                 self.was_busy = self.app.busy
         finally:
             self.timer = self.root.after(450, self.poll)
