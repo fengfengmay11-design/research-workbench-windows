@@ -19,6 +19,6 @@ def single_instance(directory):
                 import fcntl
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise Problem('此数据目录已在另一个工作台窗口中打开。') from exc
+            raise Problem('此数据目录已在另一个工作台窗口中打开。','already_open') from exc
         yield root
 

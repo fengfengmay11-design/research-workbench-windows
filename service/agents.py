@@ -70,8 +70,8 @@ def ollama_models():
 
 
 def register(store, kind, name, **details):
-    require(kind in ('codex', 'codebuddy', 'ollama', 'stdio'), '未知接入方式。')
-    if kind in ('codex', 'codebuddy', 'stdio'):
+    require(kind in ('codex', 'codebuddy', 'ollama', 'stdio', 'desktop'), '未知接入方式。')
+    if kind in ('codex', 'codebuddy', 'stdio', 'desktop'):
         path = Path(details['executable'])
         require(path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
                 and (os.name != 'nt' or path.suffix.lower() == '.exe'), '请选择本机可执行程序（Windows .exe）。')
@@ -93,6 +93,19 @@ def worker():
         contain_worker()
     packet = json.loads(sys.stdin.buffer.read())
     profile, prompt = packet['agent'], packet['prompt']
+    if profile['kind'] == 'desktop':
+        import threading
+        from .native_desktop import Desktop, hash_rows
+        from .protocol import write_json, encoded, digest
+        link=packet['link']
+        def intent():
+            write_json(Path(packet['directory'])/'native-submit-intent.json', {'link':link['id'],'prompt_hash':digest(prompt.encode())})
+        body,snapshot=Desktop(profile).turn(link,prompt,intent,threading.Event())
+        receipt=dict(link=link['id'],before=link['anchor'],identity=link['identity'],
+                     count=len(snapshot['rows']),anchor=hash_rows(snapshot['rows']))
+        require(len(body.encode())<=MAX_REPLY,'原生回复过长。')
+        sys.stdout.buffer.write(encoded(dict(body=body,receipt=receipt)).encode())
+        return
     if profile['kind'] == 'ollama':
         model = profile['model']
         info = local_ollama('/api/show', {'model': model})

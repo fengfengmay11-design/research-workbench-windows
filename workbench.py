@@ -6,6 +6,14 @@ import sys
 
 
 def main():
+    if sys.argv[1:] == ['--desktop-snapshot']:
+        from service.desktop_config import snapshot_worker
+        try:
+            snapshot_worker()
+        except Exception as exc:
+            sys.stderr.buffer.write(str(exc).encode('utf-8','replace'))
+            return 1
+        return 0
     if sys.argv[1:] == ['--agent-worker']:
         from service.agents import worker
         try:
@@ -49,6 +57,10 @@ def main():
             finally:
                 app.close()
     except Exception as exc:
+        if getattr(exc,'code',None)=='already_open' and not args.smoke_test:
+            (args.root/'show-window.request').touch()
+            root.destroy()
+            return 0
         if args.smoke_test:
             raise
         messagebox.showerror('研究工作台', str(exc), parent=root)

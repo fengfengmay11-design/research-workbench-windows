@@ -9,7 +9,7 @@ from . import agents, skills
 from .protocol import Problem, digest, read_controlled, require
 
 STATES = dict(queued='待派发', running='执行中', verifying='待验收', succeeded='完成',
-              failed='失败', cancelled='已停止', reconciling='待核对', awaiting_start='准备中')
+              failed='失败', cancelled='已停止', waiting='等待额度', reconciling='待核对', awaiting_start='准备中')
 
 
 class Window:
@@ -57,7 +57,7 @@ class Window:
 
         bar = self.bar(task)
         for name, cb in [('新建报告任务', self.new_task), ('派发', self.dispatch),
-                         ('通过验收', self.approve), ('退回', self.reject), ('核对停止', self.reconcile),
+                         ('通过验收', self.approve), ('退回', self.reject), ('核对停止', self.reconcile), ('取消等待', self.cancel_wait),
                          ('停止当前执行', self.app.cancel)]:
             self.button(bar, name, cb)
         self.tasks = ttk.Treeview(task, columns=('state', 'agent'), show='tree headings', height=7)
@@ -78,6 +78,20 @@ class Window:
         self.button(bar, '添加本机 Agent', self.add_agent)
         self.button(bar, '导入共享 Skill', self.add_skill)
         self.setup = self.viewer(setup)
+        menu=tk.Menu(root)
+        desktop=tk.Menu(menu,tearoff=False)
+        for vendor,label in [('doubao','配置豆包桌面端'),('qianwen','配置千问桌面端')]:
+            desktop.add_command(label=label,command=lambda v=vendor:self.setup_desktop(v))
+        desktop.add_separator()
+        desktop.add_command(label='显示唯一会话标题',command=self.show_native_title)
+        desktop.add_command(label='关联当前原生会话',command=self.bind_native)
+        desktop.add_command(label='同步原生会话',command=self.sync_native)
+        menu.add_cascade(label='桌面接入',menu=desktop)
+        service=tk.Menu(menu,tearoff=False)
+        service.add_command(label='隐藏窗口并继续运行',command=self.close)
+        service.add_command(label='停止后台并退出',command=self.quit_app)
+        menu.add_cascade(label='工作台',menu=service)
+        root.config(menu=menu)
         self.reload_projects()
         self.reload_agents()
         self.refresh()
@@ -271,6 +285,32 @@ class Window:
             self.app.chats.sync(active_only=True)
             self.refresh()
 
+    def cancel_wait(self):
+        self.app.cancel_wait(self.selected_task()['id'])
+        self.refresh()
+
+    def setup_desktop(self,vendor):
+        require(os.name=='nt','请在 Windows 上打开桌面接入。')
+        from .desktop_setup import configure
+        configure(self,vendor)
+
+    def show_native_title(self):
+        import uuid
+        self.ask('原生会话唯一标题','如果客户端没有显示会话 ID，请复制此标题，在客户端重命名目标对话。',
+                 '工作台-'+str(uuid.uuid4()))
+
+    def bind_native(self):
+        require(self.chat,'请先打开一段项目对话。')
+        if messagebox.askokcancel('关联当前原生会话','请确认客户端当前账号与会话。关联后会同步此会话后续新增的消息。'):
+            self.app.bind_native(self.chat,self.selected_agent())
+            messagebox.showinfo('原生会话','已关联当前会话，从此位置开始同步。')
+
+    def sync_native(self):
+        from .native_desktop import link_id
+        n=self.app.sync_native(link_id(self.chat,self.selected_agent()))
+        self.refresh()
+        messagebox.showinfo('原生会话',f'已同步 {n} 条新增消息。')
+
     def import_file(self):
         pid = self.need_project()
         for path in filedialog.askopenfilenames(parent=self.root):
@@ -388,7 +428,7 @@ class Window:
             self.display(self.history, '\n\n'.join(lines), end=True)
             self.signature = sig
         self.chat_state.set('执行中' if self.app.busy else '')
-        tasks = [t for t in self.s.rows('task', self.project) if not t.get('conversation_id') or t['status']=='reconciling']
+        tasks = [t for t in self.s.rows('task', self.project) if not t.get('conversation_id') or t['status'] in ('reconciling','waiting')]
         ids = {t['id'] for t in tasks}
         for old in self.tasks.get_children():
             if old not in ids:
@@ -407,6 +447,12 @@ class Window:
 
     def poll(self):
         try:
+            wake=self.s.root/'show-window.request'
+            if wake.exists():
+                wake.unlink(missing_ok=True)
+                self.root.deiconify()
+                self.root.lift()
+            self.app.tick()
             with self.s.lock:
                 if self.signature is None or self.s.db.total_changes != self.last_changes or self.app.busy or getattr(self, 'was_busy', True):
                     self.refresh()
@@ -416,6 +462,10 @@ class Window:
             self.timer = self.root.after(450, self.poll)
 
     def close(self):
+        self.save_draft()
+        self.root.withdraw()
+
+    def quit_app(self):
         if self.app.busy and not messagebox.askokcancel('退出工作台', '停止当前执行并关闭窗口？'):
             return
         self.save_draft()
