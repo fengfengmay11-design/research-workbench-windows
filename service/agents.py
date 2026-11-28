@@ -1,0 +1,120 @@
+"""Local adapter discovery and the isolated worker entry point."""
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from .protocol import Problem, digest, require
+
+MAX_REPLY = 256 * 1024
+
+
+def native_codex():
+    if os.name != 'nt':
+        return shutil.which('codex')
+    direct = shutil.which('codex.exe')
+    if direct:
+        return direct
+    roots = [Path(os.environ.get('APPDATA', Path.home())) / 'npm']
+    shim = shutil.which('codex.cmd')
+    if shim:
+        roots.insert(0, Path(shim).parent)
+    for root in roots:
+        package = root / 'node_modules/@openai/codex'
+        for pattern in ('node_modules/@openai/codex-win32-*/vendor/*/codex/codex.exe',
+                        'node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe',
+                        'vendor/*/codex/codex.exe', 'vendor/*/bin/codex.exe'):
+            for binary in package.glob(pattern):
+                if binary.is_file():
+                    return str(binary)
+    return None
+
+
+def local_ollama(route, payload=None, timeout=2):
+    conn = http.client.HTTPConnection('127.0.0.1', 11434, timeout=timeout)
+    try:
+        conn.request('POST' if payload else 'GET', route,
+                     json.dumps(payload).encode() if payload else None,
+                     {'Content-Type': 'application/json'})
+        resp = conn.getresponse()
+        data = resp.read(MAX_REPLY * 6 + 4096)
+        require(resp.status == 200, f'Ollama 返回 HTTP {resp.status}，请检查本机服务和模型。')
+        result = json.loads(data)
+        require(isinstance(result, dict) and not result.get('error'), 'Ollama 未完成请求。')
+        return result
+    finally:
+        conn.close()
+
+
+def ollama_models():
+    rows = local_ollama('/api/tags')['models']
+    return [row['name'] for row in rows if row.get('name') and not row['name'].endswith('-cloud') and ':cloud' not in row['name']]
+
+
+def register(store, kind, name, **details):
+    require(kind in ('codex', 'ollama', 'stdio'), '未知接入方式。')
+    if kind in ('codex', 'stdio'):
+        path = Path(details['executable'])
+        require(path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
+                and (os.name != 'nt' or path.suffix.lower() == '.exe'), '请选择本机可执行程序（Windows .exe）。')
+        args = details.get('arguments', [])
+        require(isinstance(args, list) and all(isinstance(a, str) and '\0' not in a for a in args), '参数应为 JSON 字符串数组。')
+    require(isinstance(name, str) and 0 < len(name.strip()) <= 100, '名称须为 1 至 100 字。')
+    key = kind + '\n' + name.strip()
+    ident = 'external_' + digest(key.encode())[:20]
+    record = dict(id=ident, name=name.strip(), kind=kind, **details)
+    with store.lock:
+        old = next((r for r in store.rows('external_agent') if r['id'] == ident), None)
+        require(old is None or old == record, '同名接入配置已存在，请使用新名称。')
+        return store.put('external_agent', record)
+
+
+def worker():
+    if os.name == 'nt':
+        from .job import contain_worker
+        contain_worker()
+    packet = json.loads(sys.stdin.buffer.read())
+    profile, prompt = packet['agent'], packet['prompt']
+    if profile['kind'] == 'ollama':
+        model = profile['model']
+        info = local_ollama('/api/show', {'model': model})
+        require(not any(info.get(k) for k in ('remote_model', 'remote_host'))
+                and model in ollama_models(), '请选择已安装在本机的 Ollama 模型。')
+        reply = local_ollama('/api/chat', {'model': model, 'stream': False,
+                             'messages': [{'role': 'user', 'content': prompt}]}, timeout=1800)
+        require(reply.get('done') is True, '模型未返回完成标记。')
+        body = reply['message']['content'].encode()
+    else:
+        argv = [profile['executable'], *profile.get('arguments', [])]
+        env = dict(os.environ, PYTHONIOENCODING='utf-8')
+        if profile['kind'] == 'codex':
+            for key in ('OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'CODEX_ACCESS_TOKEN'):
+                env.pop(key, None)
+            argv += ['exec', '--ignore-user-config', '-c', 'model_provider="openai"',
+                     '-c', 'forced_login_method="chatgpt"', '--sandbox', 'read-only',
+                     '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-']
+        # Payload travels only on stdin; a shell never interprets user text.
+        import tempfile
+        with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as errors:
+            source.write(prompt.encode())
+            source.seek(0)
+            with subprocess.Popen(argv, stdin=source, stdout=subprocess.PIPE, stderr=errors,
+                                  cwd=packet['directory'], env=env) as child:
+                body = child.stdout.read(MAX_REPLY + 1)
+                if len(body) > MAX_REPLY:
+                    child.kill()
+                status = child.wait()
+                require(len(body) <= MAX_REPLY, '回复超过 256 KiB。')
+                if status:
+                    errors.seek(0, 2)
+                    errors.seek(max(0, errors.tell() - 2048))
+                    from .protocol import redact
+                    raise Problem(f'Agent 退出码 {status}。' + redact(errors.read().decode('utf-8', 'replace')))
+    require(body.strip() and len(body) <= MAX_REPLY, 'Agent 返回空回复或回复超过 256 KiB。')
+    body.decode('utf-8')
+    sys.stdout.buffer.write(body)
+    sys.stdout.buffer.flush()
+

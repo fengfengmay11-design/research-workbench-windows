@@ -1,0 +1,35 @@
+name: Windows x64 desktop
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Test GUI, agent workers, storage and project handoff
+        run: python scripts/test_session.py python -m unittest discover -v -s tests
+      - name: Build portable Windows executable
+        run: |
+          python -m pip install pyinstaller==6.15.0
+          python -m PyInstaller --clean --noconfirm --windowed --onedir --name ResearchWorkbench workbench.py
+      - name: Launch and exercise the packaged application
+        run: python scripts/test_session.py python scripts/check_bundle.py
+      - name: Package application and instructions
+        run: |
+          Copy-Item README.md dist/ResearchWorkbench/
+          Compress-Archive -Path dist/ResearchWorkbench -DestinationPath ResearchWorkbench-Windows-x64.zip
+          (Get-FileHash ResearchWorkbench-Windows-x64.zip -Algorithm SHA256).Hash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ResearchWorkbench-Windows-x64
+          path: ResearchWorkbench-Windows-x64.zip
+          if-no-files-found: error
+
