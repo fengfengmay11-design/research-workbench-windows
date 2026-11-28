@@ -83,7 +83,11 @@ def register(store, kind, name, **details):
     record = dict(id=ident, name=name.strip(), kind=kind, **details)
     with store.lock:
         old = next((r for r in store.rows('external_agent') if r['id'] == ident), None)
-        require(old is None or old == record, '同名接入配置已存在，请使用新名称。')
+        if old and old!=record and kind=='desktop':
+            require(not any(t['adapter_id']==ident and t['status'] not in ('succeeded','failed','cancelled')
+                            for t in store.rows('task')),'请先核对或结束当前客户端的执行。')
+        else:
+            require(old is None or old == record, '同名接入配置已存在，请使用新名称。')
         return store.put('external_agent', record)
 
 
@@ -123,7 +127,7 @@ def worker():
                 env.pop(key, None)
             argv += ['exec', '--ignore-user-config', '-c', 'model_provider="openai"',
                      '-c', 'forced_login_method="chatgpt"', '--sandbox', 'read-only',
-                     '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-']
+                     '--skip-git-repo-check', '--ephemeral', '--json', '--color', 'never', '-']
         elif profile['kind'] == 'codebuddy':
             allowed = {'HOME', 'USER', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA',
                        'APPDATA', 'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP',
@@ -140,11 +144,15 @@ def worker():
             source.seek(0)
             with subprocess.Popen(argv, stdin=source, stdout=subprocess.PIPE, stderr=errors,
                                   cwd=packet['directory'], env=env) as child:
-                body = child.stdout.read(MAX_REPLY + 1)
-                if len(body) > MAX_REPLY:
+                output_limit=4*1024*1024 if profile['kind']=='codex' else MAX_REPLY
+                body = child.stdout.read(output_limit + 1)
+                if len(body) > output_limit:
                     child.kill()
                 status = child.wait()
-                require(len(body) <= MAX_REPLY, '回复超过 256 KiB。')
+                require(len(body) <= output_limit, '命令行输出超过接收上限。')
+                if profile['kind']=='codex' and body:
+                    from .codex_output import final_message
+                    body=final_message(body,status)
                 if status:
                     errors.seek(0, 2)
                     errors.seek(max(0, errors.tell() - 2048))

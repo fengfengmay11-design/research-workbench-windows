@@ -16,8 +16,11 @@ def main():
         return 0
     if sys.argv[1:] == ['--agent-worker']:
         from service.agents import worker
+        from service.codex_output import QuotaRejected
         try:
             worker()
+        except QuotaRejected:
+            return 73
         except Exception as exc:
             sys.stderr.buffer.write(str(exc).encode('utf-8', 'replace'))
             return 1

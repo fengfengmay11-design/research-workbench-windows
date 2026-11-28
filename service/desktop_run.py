@@ -120,12 +120,12 @@ class Workbench:
     def cancel_wait(self, task_id):
         with self.launch_lock, self.store.lock:
             task=self.store.get(task_id,'task')
-            if self.active==task_id and self.busy:
-                self.stop.set()
-            else:
-                require(task['status']=='waiting' and task.get('wait_kind')=='quota','请选择等待额度的执行。')
+            if task['status']=='waiting' and task.get('wait_kind')=='quota':
                 self.store.confirm_stopped(task_id,'用户取消额度续跑。')
                 self.chats.sync(active_only=True)
+            else:
+                require(self.active==task_id and self.busy,'请选择等待额度的执行。')
+                self.stop.set()
 
     def bind_native(self, chat, agent):
         profile=self.store.get(agent,'external_agent')
@@ -222,6 +222,14 @@ class Workbench:
                             os.killpg(proc.pid, signal.SIGKILL)
                         proc.communicate()
             require(not self.stop.is_set(), '用户已停止执行。')
+            if profile['kind']=='codex' and proc.returncode==73:
+                current=quota.probe(profile)
+                require(observation and current and observation['owner']==current['owner'] and current['exhausted'],
+                        '官方回合因额度结束，但原账号额度未能交叉核验。')
+                with self.launch_lock:
+                    require(not self.stop.is_set(),'用户已取消。')
+                    continuity.wait_quota(self.store,attempt['task_id'],attempt['id'],current,terminal=True)
+                return
             require(proc.returncode == 0, err.decode('utf-8', 'replace')[-2500:] or 'Agent 进程意外退出。')
             from .rendering import attachments
             body = out.decode('utf-8')

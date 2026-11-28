@@ -35,7 +35,7 @@ public static class NativeWindow {
             if(prompt.Length==0) return;
             edit.Text=""; add("user",prompt);
             File.AppendAllText(args[1], "send\n");
-            var timer = new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(900)};
+            var timer = new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(prompt.Contains("slow-for-cancel") ? 9000 : 900)};
             timer.Tick += (o,ev) => {timer.Stop(); add("assistant","fixture reply "+File.ReadAllLines(args[1]).Length);};
             timer.Start();
         };

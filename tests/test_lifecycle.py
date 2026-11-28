@@ -49,6 +49,34 @@ class Lifecycle(unittest.TestCase):
             self.app.tick()
             self.assertEqual(len(self.app.store.rows('attempt')),2)
 
+    @unittest.skipUnless(os.name=='nt','compiled Windows RPC fixture')
+    def test_real_process_recovers_and_delivers_once(self):
+        exe=self.root/'QuotaFixture.exe'
+        compiler=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        subprocess.run([compiler,'/nologo','/r:System.Web.Extensions.dll','/out:'+str(exe),
+                        Path(__file__).with_name('QuotaFixture.cs')],check=True)
+        p=agents.register(self.app.store,'codex','RPC',executable=str(exe))
+        r=self.app.send(self.chat,p['id'],'hello');self.app.thread.join(30)
+        tid=r['task_id']
+        self.assertEqual(self.app.store.get(tid)['status'],'waiting')
+        self.assertFalse((self.root/'exec-count').exists())
+        self.app.close(); self.app=Workbench(self.root)
+        (self.root/'available').touch()
+        self.app.tick();self.app.monitor.join(30);self.app.thread.join(30)
+        self.assertEqual(self.app.store.get(r['id'])['content'].strip(),'resumed-reply')
+        self.assertEqual(self.app.store.get(tid)['lease_epoch'],2)
+        self.app.close();self.app=Workbench(self.root);self.app.tick()
+        self.assertEqual((self.root/'exec-count').read_text().splitlines(),['1'])
+        (self.root/'reject-once').touch()
+        reply=self.app.send(self.chat,p['id'],'second official turn')
+        self.app.thread.join(30)
+        task=self.app.store.get(reply['task_id'])
+        self.assertEqual(task['status'],'waiting',task['reason'])
+        (self.root/'available').touch()
+        self.app.tick();self.app.monitor.join(30);self.app.thread.join(30)
+        self.assertEqual(self.app.store.get(reply['id'])['content'].strip(),'resumed-reply')
+        self.assertEqual((self.root/'exec-count').read_text().splitlines(),['1','1','1'])
+
     def test_cancel_quota_wait_survives_restart(self):
         profile=agents.register(self.app.store,'codex','cancel',executable=sys.executable)
         with patch('service.quota.probe',return_value={'owner':'one','exhausted':True,'reset':time.time()+3600}):

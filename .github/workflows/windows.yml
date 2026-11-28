@@ -23,6 +23,8 @@ jobs:
           python -m PyInstaller --clean --noconfirm --windowed --onedir --name ResearchWorkbench workbench.py
       - name: Launch and exercise the packaged application
         run: python scripts/test_session.py python scripts/check_bundle.py
+      - name: Verify packaged hide, reopen and native Windows automation
+        run: python scripts/test_session.py python scripts/check_native_bundle.py
       - name: Package application and instructions
         run: |
           Copy-Item README.md dist/ResearchWorkbench/

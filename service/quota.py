@@ -6,7 +6,7 @@ import os
 import queue
 import subprocess
 import threading
-import time
+import signal
 
 
 def summarize(account, result):
@@ -39,7 +39,7 @@ def probe(profile):
         'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'CODEX_ACCESS_TOKEN')}
     args = [profile['executable'], '-c', 'forced_login_method="chatgpt"', 'app-server', '--listen', 'stdio://']
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          env=env, creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0) as proc:
+                          env=env, start_new_session=os.name!='nt', creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0) as proc:
         replies = queue.Queue()
         def receive():
             try:
@@ -70,7 +70,14 @@ def probe(profile):
         except (OSError, ValueError, queue.Empty):
             return None
         finally:
-            proc.kill()
-            proc.wait()
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                if os.name=='nt':
+                    proc.kill()
+                else:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                proc.wait()
             reader.join(timeout=2)
 

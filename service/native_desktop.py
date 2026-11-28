@@ -1,5 +1,6 @@
 """Bound Windows UI Automation conversations. Only user-selected processes and threads."""
 from pathlib import Path
+import json
 import re
 import time
 
@@ -27,7 +28,7 @@ def hash_rows(rows):
 
 def identity(account, thread):
     # Require an ID exposed by the client, or a unique UUID title explicitly set by the user.
-    require(account.strip() and re.search(r'(?:[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}|[a-zA-Z0-9_-]{16,}|\d{12,})', thread),
+    require(account.strip() and re.search(r'(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[a-fA-F0-9]{24,}|\d{12,})', thread),
             '请显示稳定的账号标识与会话 ID，或把原生会话命名为工作台提供的唯一标题。')
     return digest(encoded([account,thread]).encode())
 
@@ -57,12 +58,19 @@ def delta(link, snapshot):
 @atomic
 def sync(store, key, snapshot):
     link = store.get(key,'native_link')
+    sent_hashes=set()
     for task in store.rows('task',link['project_id']):
         if task.get('conversation_id') == link['chat'] and task['adapter_id']==link['agent']:
             require(task['status'] in ('succeeded','failed','cancelled'), '此对话还有执行待完成或核对。')
+            if task['status']=='cancelled' and task.get('attempt_id'):
+                attempt=store.get(task['attempt_id'],'attempt')
+                if attempt.get('native_prompt_hash'):
+                    sent_hashes.add(attempt['native_prompt_hash'])
     extra = delta(link, snapshot)
     for i, row in enumerate(extra,link['count']):
         role, body = row
+        if role=='user' and digest(body.encode()) in sent_hashes:
+            continue  # The workbench already saved this outbound user turn.
         store.put('message', dict(id=key+'_'+str(i), project_id=link['project_id'], conversation_id=link['chat'],
                   role=role, content=body, adapter_id=link['agent'], native_session=link['identity'],
                   status='complete', created_at=now()))

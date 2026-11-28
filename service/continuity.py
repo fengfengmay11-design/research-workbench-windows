@@ -1,6 +1,6 @@
 """Durable transitions shared by foreground actions and the background scheduler."""
-import threading
-import time
+import json
+from pathlib import Path
 
 from .native_desktop import delta, hash_rows
 from .protocol import require
@@ -8,14 +8,15 @@ from .store import atomic
 
 
 @atomic
-def wait_quota(store, task_id, attempt_id, observation):
+def wait_quota(store, task_id, attempt_id, observation, *, terminal=False):
     task=store.get(task_id,'task')
     require(task['status']=='running' and task['attempt_id']==attempt_id,'执行代次已变化。')
     attempt=store.get(attempt_id,'attempt')
-    attempt.update(execution_stopped=True,stop_evidence='官方额度检查在发送前终止本轮。')
+    evidence='官方回合因额度限制结束，无工具执行或部分产出。' if terminal else '官方额度检查在发送前终止本轮。'
+    attempt.update(execution_stopped=True,stop_evidence=evidence)
     store.put('attempt',attempt)
     task.update(wait_kind='quota', quota_owner=observation['owner'], quota_reset=observation['reset'])
-    store.transition(task,'waiting','官方额度已用尽。本轮尚未发送，后台将复查原账号。')
+    store.transition(task,'waiting',evidence+' 后台将复查原账号。')
 
 
 @atomic
@@ -27,7 +28,7 @@ def resume_quota(store, task_id, observation):
             '额度或账号尚未确认恢复。')
     require(not store.get(task['project_id'],'project')['archived'],'项目已归档。')
     # Leave the new attempt and dispatch intent in a single SQLite transaction.
-    store.transition(task,'cancelled','原执行未发送，官方已确认同账号额度恢复。')
+    store.transition(task,'cancelled','旧执行已结束，官方已确认同账号额度恢复。')
     task=store.retry(task_id,quota_resume=True)
     task.pop('wait_kind',None)
     store.put('task',task)
@@ -50,6 +51,9 @@ def failure(store, attempt_id, reason, cancelled, uncertain):
     attempt=store.get(attempt_id,'attempt')
     task=store.get(attempt['task_id'],'task')
     if uncertain:
+        marker=Path(attempt['directory'])/'native-submit-intent.json'
+        if marker.is_file():
+            attempt['native_prompt_hash']=json.loads(marker.read_text(encoding='utf-8'))['prompt_hash']
         reason+=' 请在原生客户端核对；工作台不会自动重发。'
     attempt.update(execution_stopped=not uncertain,stop_evidence=reason)
     store.put('attempt',attempt)

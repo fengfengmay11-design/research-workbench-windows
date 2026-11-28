@@ -60,10 +60,26 @@ class NativeDesktop(unittest.TestCase):
                 messages=app.store.conversation_messages(project,chat)
                 self.assertEqual([m['content'] for m in messages[-2:]],['external question','external answer'])
                 self.assertEqual(len(messages),6)
+                window.editor.insert('1.0','slow-for-cancel')
+                window.send()
+                deadline=time.monotonic()+20
+                while len(count.read_text().splitlines())<3 and time.monotonic()<deadline:
+                    time.sleep(.1)
+                app.cancel();app.thread.join(20)
+                pending=app.store.conversation_messages(project,chat)[-1]
+                self.assertEqual(pending['status'],'reconciling',pending.get('reason'))
+                # Independent client may have received the click. Never replay it after restart.
+                app.close()
+                app=Workbench(self.base/vendor)
+                window.app,window.s=app,app.store
+                self.assertEqual(app.store.get(pending['task_id'])['status'],'reconciling')
+                app.store.confirm_stopped(pending['task_id'],'CI checked the fixture')
+                app.chats.sync(active_only=True)
+                self.assertEqual(len(count.read_text().splitlines()),3)
                 w.child_window(auto_id='switch').wrapper_object().invoke()
                 window.editor.insert('1.0','wrong session');window.send();app.thread.join(30)
                 self.assertEqual(app.store.conversation_messages(project,chat)[-1]['status'],'failed')
-                self.assertEqual(len(count.read_text().splitlines()),2)
+                self.assertEqual(len(count.read_text().splitlines()),3)
         finally:
             if gui:
                 gui.after_cancel(window.timer);gui.destroy()
