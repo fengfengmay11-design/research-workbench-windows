@@ -33,6 +33,21 @@ def native_codex():
     return None
 
 
+def codebuddy_command():
+    if os.name != 'nt':
+        native = shutil.which('codebuddy')
+        return [native] if native else []
+    native = shutil.which('codebuddy.exe')
+    standard = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'codebuddy/bin/codebuddy.exe'
+    if native or standard.is_file():
+        return [native or str(standard)]
+    shim = shutil.which('codebuddy.cmd')
+    node = shutil.which('node.exe')
+    root = Path(shim).parent if shim else Path(os.environ.get('APPDATA', Path.home())) / 'npm'
+    script = root / 'node_modules/@tencent-ai/codebuddy-code/bin/codebuddy'
+    return [node, str(script)] if node and script.is_file() else []
+
+
 def local_ollama(route, payload=None, timeout=2):
     conn = http.client.HTTPConnection('127.0.0.1', 11434, timeout=timeout)
     try:
@@ -55,8 +70,8 @@ def ollama_models():
 
 
 def register(store, kind, name, **details):
-    require(kind in ('codex', 'ollama', 'stdio'), '未知接入方式。')
-    if kind in ('codex', 'stdio'):
+    require(kind in ('codex', 'codebuddy', 'ollama', 'stdio'), '未知接入方式。')
+    if kind in ('codex', 'codebuddy', 'stdio'):
         path = Path(details['executable'])
         require(path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
                 and (os.name != 'nt' or path.suffix.lower() == '.exe'), '请选择本机可执行程序（Windows .exe）。')
@@ -96,6 +111,15 @@ def worker():
             argv += ['exec', '--ignore-user-config', '-c', 'model_provider="openai"',
                      '-c', 'forced_login_method="chatgpt"', '--sandbox', 'read-only',
                      '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-']
+        elif profile['kind'] == 'codebuddy':
+            allowed = {'HOME', 'USER', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA',
+                       'APPDATA', 'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP',
+                       'TMP', 'TMPDIR', 'LANG', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'}
+            env = {k: v for k,v in os.environ.items() if k.upper() in allowed}
+            env.update(DISABLE_AUTOUPDATER='1', DISABLE_TELEMETRY='1')
+            argv += ['--print', '--output-format', 'text', '--no-session-persistence',
+                     '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+                     '--setting-sources', '']
         # Payload travels only on stdin; a shell never interprets user text.
         import tempfile
         with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as errors:

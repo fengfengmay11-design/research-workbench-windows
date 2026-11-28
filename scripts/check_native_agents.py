@@ -17,6 +17,12 @@ help_text = subprocess.check_output([binary, 'exec', '--help'], text=True, encod
 assert all(flag in help_text for flag in ('--ephemeral', '--ignore-user-config', '--sandbox'))
 print('Native Codex executable and required flags verified; no account used.')
 
+buddy = agents.codebuddy_command()
+assert buddy, 'Cannot locate Windows CodeBuddy CLI'
+help_text = subprocess.check_output([*buddy, '--help'], text=True, encoding='utf-8')
+assert all(flag in help_text for flag in ('--no-session-persistence', '--tools', '--strict-mcp-config'))
+print('Native CodeBuddy launch and headless flags verified; no account used.')
+
 app = Workbench(root)
 try:
     model = 'smollm2:135m'

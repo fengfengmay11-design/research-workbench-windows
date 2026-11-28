@@ -122,9 +122,9 @@ class Conversations:
             project_context.assert_idle(s, c['project_id'], allow_pending_review=True, headers=headers)
         adapter, model, inputs = self._choices(c['project_id'], data)
         selected_inputs = list(inputs)
-        requested_formats = detect_requested_formats(body) if adapter in FILE_CAPABLE_AGENTS else []
-        if adapter not in FILE_CAPABLE_AGENTS and detect_requested_formats(body):
-            require(False, '此通道提供正文。请在任务页生成报告，或在对话页导出回复。', 'file_capability')
+        from .rendering import FORMATS
+        requested_formats = detect_requested_formats(body)
+        require(set(requested_formats) <= FORMATS, '当前支持生成 Word、PDF、Markdown 和纯文本文件。', 'file_capability')
         if adapter == 'doubao' and self.check_doubao is not None:
             self.check_doubao(s.root)
         # The role, full text and provenance stay in chronological order. Empty

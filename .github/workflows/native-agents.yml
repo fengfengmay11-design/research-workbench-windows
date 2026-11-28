@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install native Codex package
-        run: npm install --global @openai/codex@0.172.0
+        run: npm install --global @openai/codex@0.172.0 @tencent-ai/codebuddy-code@2.185.0
       - name: Start Ollama and run inference with a local model
         shell: pwsh
         run: |

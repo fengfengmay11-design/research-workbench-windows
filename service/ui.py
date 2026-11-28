@@ -44,6 +44,7 @@ class Window:
         self.agent = ttk.Combobox(bar, state='readonly', width=23)
         self.agent.pack(side='left', padx=8)
         self.button(bar, '导出回复', self.export)
+        self.button(bar, '另存附件', self.save_attachment)
         self.history = self.viewer(chat)
         self.editor = tk.Text(chat, height=4, wrap='word', undo=True)
         self.editor.pack(fill='x', pady=(8, 0))
@@ -73,7 +74,7 @@ class Window:
         self.button(bar, '打开项目目录', self.open_directory)
         self.materials = self.viewer(library)
         bar = self.bar(setup)
-        self.button(bar, '检测 Codex / Ollama', self.detect)
+        self.button(bar, '检测本机 Agent', self.detect)
         self.button(bar, '添加本机 Agent', self.add_agent)
         self.button(bar, '导入共享 Skill', self.add_skill)
         self.setup = self.viewer(setup)
@@ -307,6 +308,12 @@ class Window:
             notes.append('已找到 Codex CLI。发送时使用本机 ChatGPT 登录。')
         else:
             notes.append('未找到 Codex 原生程序。可将 codex.exe 加入 PATH 后重新打开工作台。')
+        buddy = agents.codebuddy_command()
+        if buddy:
+            agents.register(self.s, 'codebuddy', 'CodeBuddy CLI', executable=buddy[0], arguments=buddy[1:])
+            notes.append('已找到 CodeBuddy CLI，使用其本机登录。')
+        else:
+            notes.append('未找到 CodeBuddy CLI。')
         try:
             models = agents.ollama_models()
             for model in models:
@@ -333,6 +340,27 @@ class Window:
             skills.import_skill(self.s, path)
             self.reload_agents()
 
+    def save_attachment(self):
+        require(self.chat, '请先选择对话。')
+        files = []
+        for msg in reversed(self.s.conversation_messages(self.project, self.chat)):
+            if msg.get('result_id') and msg['status'] == 'complete':
+                result = self.s.get(msg['result_id'], 'result')
+                files.extend(a for a in result['artifacts'] if a['path'] != 'report.md')
+        require(files, '这段对话暂无文件附件。')
+        index = 1
+        if len(files) > 1:
+            choices = '\n'.join(f"{i}. {a['path']}" for i,a in enumerate(files, 1))
+            index = simpledialog.askinteger('另存附件', choices, minvalue=1, maxvalue=len(files), parent=self.root)
+            if index is None:
+                return
+        artifact = files[index - 1]
+        path = filedialog.asksaveasfilename(initialfile=artifact['path'], defaultextension='.' + artifact['format'])
+        if path:
+            raw = read_controlled(self.s.project_dir(self.project), artifact['managed_path'])
+            require(digest(raw) == artifact['sha256'], '附件摘要变化，已停止另存。')
+            Path(path).write_bytes(raw)
+
     def export(self):
         require(self.chat, '请先选择对话。')
         replies = [m for m in self.s.conversation_messages(self.project, self.chat)
@@ -351,6 +379,10 @@ class Window:
         for row in rows:
             who = '你' if row['role'] == 'user' else getattr(self, 'names', {}).get(row.get('adapter_id'), 'Agent')
             lines.append(who + '\n' + (row['content'] or row.get('reason', '准备中')))
+            if row.get('result_id'):
+                files = [a['path'] for a in self.s.get(row['result_id'])['artifacts'] if a['path'] != 'report.md']
+                if files:
+                    lines.append('附件  ' + '、'.join(files))
         sig = (self.chat, lines)
         if self.signature != sig:
             self.display(self.history, '\n\n'.join(lines), end=True)

@@ -60,6 +60,17 @@ class TestDesktop(unittest.TestCase):
         self.assertTrue(self.store.get(self.project)['current_report_id'])
         self.assertEqual(len(self.store.conversation_messages(self.project, self.chat)), 4)
 
+    def test_document_attachments(self):
+        import io
+        from docx import Document
+        agent = self.register('writer', "import sys;sys.stdout.buffer.write('研究报告'.encode('utf-8'))")
+        reply = self.send(agent, '请生成 Word 和 PDF 文件')
+        self.assertEqual(reply['status'], 'complete', reply.get('reason'))
+        files = self.store.get(reply['result_id'])['artifacts']
+        docs = {a['format']: read_controlled(self.store.project_dir(self.project), a['managed_path']) for a in files}
+        self.assertEqual(Document(io.BytesIO(docs['docx'])).paragraphs[0].text, '研究报告')
+        self.assertTrue(docs['pdf'].startswith(b'%PDF-') and docs['pdf'].rstrip().endswith(b'%%EOF'))
+
     def test_failure_and_cancel(self):
         bad = self.register('bad', "raise SystemExit(13)")
         failed = self.send(bad, 'fail')

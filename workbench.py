@@ -40,6 +40,9 @@ def main():
                         raise ValueError('窗口验收需要临时数据根。')
                     root.update()
                     assert window.tabs.winfo_ismapped() and root.winfo_width() > 700
+                    from service.rendering import render
+                    for fmt in ('docx', 'pdf'):
+                        (directory / ('中文.' + fmt)).write_bytes(render('中文验收', fmt))
                     (directory / 'window-opened').write_text('ok', encoding='utf-8')
                     root.after(50, root.destroy)
                 root.mainloop()
