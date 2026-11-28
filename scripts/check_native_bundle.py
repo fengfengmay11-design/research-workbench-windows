@@ -48,7 +48,7 @@ framework=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319'
 binary=root/'NativeChat.exe'
 refs=[framework/'WPF'/(n+'.dll') for n in ('PresentationCore','PresentationFramework','WindowsBase')]
 subprocess.run([framework/'csc.exe','/nologo','/target:winexe','/out:'+str(binary),'/r:'+str(framework/'System.Xaml.dll'),
-                *['/r:'+str(p) for p in refs],'tests/NativeWindow.cs'],check=True)
+                *['/r:'+str(p) for p in refs],Path('tests/NativeWindow.cs').resolve()],check=True)
 client=subprocess.Popen([binary,'Packaged UIA fixture',root/'count'])
 try:
     from pywinauto import Application
